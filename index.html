@@ -110,6 +110,24 @@
             <svg id="pause-icon" class="hidden h-8 w-8" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zM7 8a1 1 0 012 0v4a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v4a1 1 0 102 0V8a1 1 0 00-1-1z" clip-rule="evenodd" /></svg>
           </button>
         </div>
+
+        <!-- Start Offset Settings Row -->
+        <div class="mt-6 pt-4 border-t border-gray-700/60 flex items-center justify-between text-sm select-none">
+          <label for="offset-input" class="text-gray-300 font-medium flex items-center space-x-2 cursor-pointer" title="Automatically jump ahead on playback to skip Bluetooth headset initial lag">
+            <svg class="w-4 h-4 text-cyan-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/>
+            </svg>
+            <span class="text-xs sm:text-sm">Start playback ahead:</span>
+          </label>
+          <div class="flex items-center space-x-1.5 bg-gray-900/90 px-2 py-1 rounded-xl border border-gray-700/80 shadow-inner">
+            <button id="offset-minus-btn" type="button" class="w-7 h-7 flex items-center justify-center text-gray-300 hover:text-cyan-400 active:bg-gray-800 rounded-lg transition-colors font-bold text-base focus:outline-none" title="Decrease start offset by 0.1s">-</button>
+            <div class="flex items-center space-x-1">
+              <input id="offset-input" type="number" min="0" max="30" step="0.1" class="w-12 bg-transparent text-center text-cyan-400 font-mono font-semibold text-sm focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none" />
+              <span class="text-xs text-gray-400 font-mono">s</span>
+            </div>
+            <button id="offset-plus-btn" type="button" class="w-7 h-7 flex items-center justify-center text-gray-300 hover:text-cyan-400 active:bg-gray-800 rounded-lg transition-colors font-bold text-base focus:outline-none" title="Increase start offset by 0.1s">+</button>
+          </div>
+        </div>
       </main>
     </div>
   </div>
@@ -138,6 +156,12 @@
     // Warm Stream State (persisted in localStorage, defaults to false)
     let isWarmStreamEnabled = localStorage.getItem('voice_recorder_warm_stream') === 'true';
 
+    // Playback Start Offset State (persisted in localStorage, defaults to 0.0s)
+    let playbackStartOffset = parseFloat(localStorage.getItem('voice_recorder_start_offset') || '0.0');
+    if (isNaN(playbackStartOffset) || playbackStartOffset < 0) {
+      playbackStartOffset = 0.0;
+    }
+
     // DOM Elements
     const recordBtn = document.getElementById('record-btn');
     const playBtn = document.getElementById('play-btn');
@@ -157,6 +181,28 @@
     const warmIcon = document.getElementById('warm-icon');
     const warmSwitchTrack = document.getElementById('warm-switch-track');
     const warmSwitchThumb = document.getElementById('warm-switch-thumb');
+    const offsetInput = document.getElementById('offset-input');
+    const offsetMinusBtn = document.getElementById('offset-minus-btn');
+    const offsetPlusBtn = document.getElementById('offset-plus-btn');
+
+    function getEffectiveStartOffset() {
+      const duration = audioPlayer.duration;
+      if (duration && !isNaN(duration) && duration > 0) {
+        return Math.min(playbackStartOffset, Math.max(0, duration - 0.1));
+      }
+      return Math.max(0, playbackStartOffset);
+    }
+
+    function setPlaybackStartOffset(val) {
+      let num = parseFloat(val);
+      if (isNaN(num) || num < 0) num = 0;
+      num = Math.round(num * 10) / 10; // Round to 0.1s precision
+      playbackStartOffset = num;
+      localStorage.setItem('voice_recorder_start_offset', num.toFixed(1));
+      if (offsetInput && document.activeElement !== offsetInput) {
+        offsetInput.value = num.toFixed(1);
+      }
+    }
 
     function updateWarmToggleUI() {
       if (isWarmStreamEnabled) {
@@ -195,6 +241,22 @@
           audioStream = null;
         }
       }
+    });
+
+    offsetMinusBtn.addEventListener('click', () => {
+      setPlaybackStartOffset(playbackStartOffset - 0.1);
+    });
+
+    offsetPlusBtn.addEventListener('click', () => {
+      setPlaybackStartOffset(playbackStartOffset + 0.1);
+    });
+
+    offsetInput.addEventListener('input', (e) => {
+      setPlaybackStartOffset(e.target.value);
+    });
+
+    offsetInput.addEventListener('blur', () => {
+      offsetInput.value = playbackStartOffset.toFixed(1);
     });
 
     // Helper: Format time (MM:SS)
@@ -443,7 +505,10 @@
       if (!audioURL) return;
 
       const executePlay = () => {
-        audioPlayer.currentTime = 0;
+        const targetOffset = getEffectiveStartOffset();
+        if (audioPlayer.currentTime < targetOffset || audioPlayer.ended || audioPlayer.currentTime === 0) {
+          audioPlayer.currentTime = targetOffset;
+        }
         const playPromise = audioPlayer.play();
         if (playPromise !== undefined) {
           playPromise.then(() => {
@@ -476,7 +541,7 @@
       
       if (isPlaying) {
         audioPlayer.pause();
-        audioPlayer.currentTime = 0;
+        audioPlayer.currentTime = getEffectiveStartOffset();
         isPlaying = false;
         updateUI();
       } else {
@@ -511,8 +576,16 @@
       }
     });
 
+    audioPlayer.addEventListener('loadedmetadata', () => {
+      const targetOffset = getEffectiveStartOffset();
+      if (targetOffset > 0) {
+        audioPlayer.currentTime = targetOffset;
+      }
+    });
+
     audioPlayer.addEventListener('ended', () => {
       isPlaying = false;
+      audioPlayer.currentTime = getEffectiveStartOffset();
       updateUI();
     });
 
@@ -610,6 +683,7 @@
 
     // Initial UI sync
     updateWarmToggleUI();
+    setPlaybackStartOffset(playbackStartOffset);
     updateUI();
   </script>
 </body>
